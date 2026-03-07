@@ -1,0 +1,57 @@
+{
+  "defaultAnimal": "horse",
+  "animals": [
+    {
+      "key": "chicken",
+      "label": "Chicken"
+    },
+    {
+      "key": "horse",
+      "label": "Horse"
+    },
+    {
+      "key": "sheep",
+      "label": "Sheep"
+    },
+    {
+      "key": "raccoon",
+      "label": "Raccoon"
+    },
+    {
+      "key": "chameleon",
+      "label": "Chameleon"
+    },
+    {
+      "key": "squirrel",
+      "label": "Squirrel"
+    },
+    {
+      "key": "robot",
+      "label": "Robot"
+    },
+    {
+      "key": "elephant",
+      "label": "Elephant"
+    },
+    {
+      "key": "monkey",
+      "label": "Monkey"
+    },
+    {
+      "key": "snake",
+      "label": "Snake"
+    },
+    {
+      "key": "hippo",
+      "label": "Hippo"
+    },
+    {
+      "key": "turtle",
+      "label": "Turtle"
+    },
+    {
+      "key": "panda",
+      "label": "Panda"
+    }
+  ]
+}

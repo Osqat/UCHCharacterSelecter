@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>UCH Viewer</title>
+  <link rel="stylesheet" href="./viewer/styles.css">
+</head>
+<body>
+  <main>
+    <div class="controls">
+      <div class="row">
+        <label>Animal <select id="animal"></select></label>
+        <label>Animation <select id="clip"></select></label>
+        <button id="play" type="button">Play</button>
+        <label>Frame <input id="frame" type="range" min="0" max="0" step="1" value="0"></label>
+        <span id="frame-label">0 / 0</span>
+      </div>
+      <div class="outfits" id="outfits"></div>
+    </div>
+    <canvas id="viewer"></canvas>
+    <div id="status">Loading export...</div>
+  </main>
+  <script type="module" src="./viewer/app.js"></script>
+</body>
+</html>
