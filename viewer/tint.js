@@ -1,5 +1,4 @@
 export const IDENTITY_TINT = { hueShift: 0, saturationShift: 0, valueShift: 0, contrastShift: 1, colorize: false };
-const COLORIZE_SATURATION_CURVE = 0.5;
 
 export const isIdentityTint = (tint = IDENTITY_TINT) => !tint.colorize &&
   tint.hueShift === 0 &&
@@ -38,7 +37,7 @@ export function applyTintToImageData(imageData, tint) {
 
     const hsv = rgbToHsv(imageData.data[i], imageData.data[i + 1], imageData.data[i + 2]);
     hsv.h = wrap((tint.colorize ? 0 : hsv.h) + tint.hueShift);
-    hsv.s = clamp((tint.colorize ? hsv.s * (1 - COLORIZE_SATURATION_CURVE * hsv.s) : hsv.s) + tint.saturationShift, 0, 1);
+    hsv.s = clamp((tint.colorize ? 1 : hsv.s) + tint.saturationShift, 0, 1);
     hsv.v = clamp(hsv.v + tint.valueShift, 0, 1);
 
     const rgb = hsvToRgb(hsv.h, hsv.s, hsv.v);
