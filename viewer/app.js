@@ -1,6 +1,8 @@
 import { isIdentityTint, tintCanvasRegion } from "./tint.js";
+import { LOOSE_MESH_ATLASES, buildSpriteBuffer, ensureAtlasOwnership, spriteRectKey } from "./loose-sprites.js";
 
 const ROOT = "./viewer/data";
+const NATIVE_PX_PER_UNIT = 210;
 const LABELS = { 0: "Accessory", 1: "Body", 2: "Head", 3: "Skin" };
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -226,6 +228,7 @@ async function requestRender() {
 }
 
 async function render() {
+  const renderId = state.renderId;
   if (!clip()) {
     return;
   }
@@ -245,17 +248,28 @@ async function render() {
   }
 
   await Promise.all(layers.map(({ sprite: layerSprite }) => ensureAtlas(layerSprite.a)));
+  const animal = state.animal;
+  const masks = new Map(await Promise.all(layers
+    .map(({ sprite: sp }) => sp.a)
+    .filter((name) => LOOSE_MESH_ATLASES.has(name))
+    .map(async (name) => [name, await ensureAtlasOwnership(animal, name, state.atlases.get(name))])));
+  if (renderId !== state.renderId) {
+    return;
+  }
+  ctx.clearRect(0, 0, size, size);
   const bounds = getLayoutBounds(variants);
   const margin = 40 * (devicePixelRatio || 1);
   const width = Math.max(bounds.maxX - bounds.minX, 0.01);
   const height = Math.max(bounds.maxY - bounds.minY, 0.01);
-  const scale = Math.min((els.canvas.width - margin * 2) / width, (els.canvas.height - margin * 2) / height);
+  const fit = Math.min((els.canvas.width - margin * 2) / width, (els.canvas.height - margin * 2) / height);
+  // Enlarge the game's art (210 px per unit) by at most 1.25x so it stays sharp.
+  const scale = Math.min(fit * 0.8, NATIVE_PX_PER_UNIT * 1.25 * (devicePixelRatio || 1));
   const originX = els.canvas.width / 2 - (bounds.minX + bounds.maxX) * scale / 2;
   const originY = els.canvas.height / 2 + (bounds.minY + bounds.maxY) * scale / 2;
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  layers.sort((a, b) => a.order - b.order).forEach((layer) => drawLayer(layer, originX, originY, scale));
+  layers.sort((a, b) => a.order - b.order).forEach((layer) => drawLayer(layer, originX, originY, scale, masks.get(layer.sprite.a)));
 }
 
 function buildLayers(frameGuid, spriteIndex, variants) {
@@ -319,7 +333,7 @@ function layerOrder(variant, spriteIndex) {
   return front ? variant.layerNumber : -variant.layerNumber;
 }
 
-function drawLayer({ sprite: layerSprite, variant }, originX, originY, scale) {
+function drawLayer({ sprite: layerSprite, variant }, originX, originY, scale, masks) {
   const atlas = state.atlases.get(layerSprite.a);
   const [x, y, width, height] = layerSprite.r;
   const [left, right, bottom, top] = layerSprite.d;
@@ -329,18 +343,24 @@ function drawLayer({ sprite: layerSprite, variant }, originX, originY, scale) {
     w: (right - left) * scale,
     h: (top - bottom) * scale
   };
+  if (LOOSE_MESH_ATLASES.has(layerSprite.a)) {
+    const buffer = buildSpriteBuffer(atlas, layerSprite, variant, masks?.get(spriteRectKey(layerSprite)));
+    ctx.drawImage(buffer, dest.x, dest.y, dest.w, dest.h);
+    return;
+  }
   const tinted = variant ? getTinted(layerSprite, variant, atlas, dest.w, dest.h) : null;
   const source = tinted || atlas;
 
   ctx.save();
   clipSprite(layerSprite, originX, originY, scale);
   ctx.clip();
+  // 0.5px inset on atlas source keeps bilinear sampling inside the sprite rect at any scale
   ctx.drawImage(
     source,
-    tinted ? 0 : x,
-    tinted ? 0 : atlas.height - y - height,
-    tinted ? source.width : width,
-    tinted ? source.height : height,
+    tinted ? 0 : x + 0.5,
+    tinted ? 0 : atlas.height - y - height + 0.5,
+    tinted ? source.width : width - 1,
+    tinted ? source.height : height - 1,
     dest.x,
     dest.y,
     tinted ? source.width : dest.w,
@@ -374,10 +394,10 @@ function getTinted(spriteDef, variant, atlas, destWidth, destHeight) {
     const [x, y, sourceWidth, sourceHeight] = spriteDef.r;
     state.tinted.set(key, tintCanvasRegion({
       source: atlas,
-      sourceX: x,
-      sourceY: atlas.height - y - sourceHeight,
-      sourceWidth,
-      sourceHeight,
+      sourceX: x + 0.5,
+      sourceY: atlas.height - y - sourceHeight + 0.5,
+      sourceWidth: sourceWidth - 1,
+      sourceHeight: sourceHeight - 1,
       destWidth: width,
       destHeight: height,
       tint: variant

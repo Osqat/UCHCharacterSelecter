@@ -52,6 +52,14 @@
     {
       "key": "panda",
       "label": "Panda"
+    },
+    {
+      "key": "fox",
+      "label": "Fox"
+    },
+    {
+      "key": "platypus",
+      "label": "Platypus"
     }
   ]
 }

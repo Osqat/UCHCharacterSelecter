@@ -1,3 +1,5 @@
+// WARNING: this script deletes viewer/ and does not build Fox or Platypus.
+// Running it removes them (see generate-character-data.js).
 const fs = require("fs");
 const path = require("path");
 
