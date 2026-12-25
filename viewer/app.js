@@ -1,7 +1,7 @@
 import { isIdentityTint, tintCanvasRegion } from "./tint.js";
-import { LOOSE_MESH_ATLASES, buildSpriteBuffer, ensureAtlasOwnership, spriteRectKey } from "./loose-sprites.js";
 
-const ROOT = "./viewer/data";
+// Built by tools/pack-sprites.js
+const ROOT = "./viewer/pack";
 const NATIVE_PX_PER_UNIT = 210;
 const LABELS = { 0: "Accessory", 1: "Body", 2: "Head", 3: "Skin" };
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,7 @@ const els = {
   play: $("play"),
   frame: $("frame"),
   frameLabel: $("frame-label"),
+  hideBody: $("hide-body"),
   outfits: $("outfits"),
   canvas: $("viewer"),
   status: $("status")
@@ -27,15 +28,16 @@ const state = {
   timer: 0,
   loadId: 0,
   renderId: 0,
-  atlases: new Map(),
+  sheets: new Map(),
   loading: new Map(),
   layouts: new Map(),
   tinted: new Map(),
-  picks: new Map()
+  picks: new Map(),
+  hideBody: false
 };
 
 const clip = () => state.animal?.clips[state.clipName];
-const sprite = (guid) => state.animal.sprites[guid] || null;
+const sprite = (id) => state.animal.sprites[id] || null;
 const autoType = (type) => state.key === "robot" && type === "4";
 const requiredDefault = (type) => {
   if (state.key !== "snake" || type !== "0") {
@@ -65,6 +67,7 @@ async function init() {
     state.index = await getJson(`${ROOT}/index.json`);
     bindEvents();
     els.animal.innerHTML = state.index.animals.map(({ key, label }) => `<option value="${key}">${label}</option>`).join("");
+    els.hideBody.checked = false;
     const requested = new URLSearchParams(location.search).get("animal");
     const initial = state.index.animals.some(({ key }) => key === requested) ? requested : state.index.defaultAnimal;
     await loadAnimal(initial);
@@ -82,6 +85,10 @@ function bindEvents() {
     syncFrame();
     requestRender();
   };
+  els.hideBody.onchange = () => {
+    state.hideBody = els.hideBody.checked;
+    requestRender();
+  };
   addEventListener("resize", requestRender);
 }
 
@@ -96,13 +103,16 @@ async function loadAnimal(key) {
   setStatus(`Loading ${key} export...`);
 
   try {
-    const animal = await getJson(`${ROOT}/animals/${key}.json`);
+    const entry = state.index.animals.find((item) => item.key === key);
+    // Start on the body image now rather than after the data arrives.
+    getImage(`${ROOT}/${entry.body}`).catch(() => {});
+    const animal = await getJson(`${ROOT}/${entry.data}`);
     if (id !== state.loadId) {
       return;
     }
 
     Object.assign(state, { animal, key, clipName: "", frame: 0 });
-    state.atlases.clear();
+    state.sheets.clear();
     state.loading.clear();
     state.layouts.clear();
     state.tinted.clear();
@@ -233,29 +243,15 @@ async function render() {
     return;
   }
 
-  const frameGuid = clip().frames[state.frame];
-  const spriteIndex = state.animal.indexByGuid[frameGuid];
-  if (spriteIndex == null) {
-    throw new Error("Current frame is not present in ArtMatcher.inputSprites");
-  }
-
+  const [bodyId, spriteIndex] = clip().frames[state.frame];
   const variants = selectedVariants();
-  const layers = buildLayers(frameGuid, spriteIndex, variants);
-  const size = resizeCanvas();
-  ctx.clearRect(0, 0, size, size);
-  if (!layers.length) {
-    return;
-  }
-
-  await Promise.all(layers.map(({ sprite: layerSprite }) => ensureAtlas(layerSprite.a)));
-  const animal = state.animal;
-  const masks = new Map(await Promise.all(layers
-    .map(({ sprite: sp }) => sp.a)
-    .filter((name) => LOOSE_MESH_ATLASES.has(name))
-    .map(async (name) => [name, await ensureAtlasOwnership(animal, name, state.atlases.get(name))])));
+  const layers = buildLayers(bodyId, spriteIndex, variants);
+  await Promise.all(layers.map(({ sprite: layerSprite }) => ensureSheet(layerSprite.a)));
   if (renderId !== state.renderId) {
     return;
   }
+
+  const size = resizeCanvas();
   ctx.clearRect(0, 0, size, size);
   const bounds = getLayoutBounds(variants);
   const margin = 40 * (devicePixelRatio || 1);
@@ -269,25 +265,32 @@ async function render() {
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  layers.sort((a, b) => a.order - b.order).forEach((layer) => drawLayer(layer, originX, originY, scale, masks.get(layer.sprite.a)));
+  layers.sort((a, b) => a.order - b.order).forEach((layer) => drawLayer(layer, originX, originY, scale));
 }
 
-function buildLayers(frameGuid, spriteIndex, variants) {
+function buildLayers(bodyId, spriteIndex, variants) {
   const layers = [];
-  if (!variants.some((variant) => variant.hidesAnimalBody)) {
-    layers.push({ order: 0, sprite: sprite(frameGuid) });
+  // A skin stands in for the body, except in frames it has no art for.
+  const skinned = variants.some((variant) => variant.hidesAnimalBody && variant.outputSprites[spriteIndex]);
+  if (!state.hideBody && !skinned) {
+    layers.push({ order: 0, sprite: sprite(bodyId) });
   }
 
   for (const variant of variants) {
-    const outfitGuid = variant.outputSprites[spriteIndex];
-    if (outfitGuid) {
-      layers.push({ order: layerOrder(variant, spriteIndex), sprite: sprite(outfitGuid), variant });
+    // The wheelchair belongs to the robot's skins, so it hides with them.
+    if (state.hideBody && (variant.hidesAnimalBody || state.animal.outfits["4"]?.includes(variant))) {
+      continue;
+    }
+    const outfitId = variant.outputSprites[spriteIndex];
+    if (outfitId) {
+      layers.push({ order: layerOrder(variant, spriteIndex), sprite: sprite(outfitId), variant });
     }
   }
 
   return layers.filter(({ sprite: layerSprite }) => layerSprite);
 }
 
+// Ignores "Hide character", so accessories keep their place and size.
 function getLayoutBounds(variants) {
   const key = `${state.key}|${state.clipName}|${[...state.picks].sort((a, b) => +a[0] - +b[0]).map(([type, value]) => `${type}:${value}`).join(",")}`;
   if (state.layouts.has(key)) {
@@ -297,14 +300,9 @@ function getLayoutBounds(variants) {
   const bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
   const hideBody = variants.some((variant) => variant.hidesAnimalBody);
 
-  for (const frameGuid of clip().frames) {
-    const spriteIndex = state.animal.indexByGuid[frameGuid];
-    if (spriteIndex == null) {
-      continue;
-    }
-
+  for (const [bodyId, spriteIndex] of clip().frames) {
     if (!hideBody) {
-      expand(bounds, sprite(frameGuid));
+      expand(bounds, sprite(bodyId));
     }
     for (const variant of variants) {
       expand(bounds, sprite(variant.outputSprites[spriteIndex]));
@@ -333,75 +331,29 @@ function layerOrder(variant, spriteIndex) {
   return front ? variant.layerNumber : -variant.layerNumber;
 }
 
-function drawLayer({ sprite: layerSprite, variant }, originX, originY, scale, masks) {
-  const atlas = state.atlases.get(layerSprite.a);
+function drawLayer({ sprite: layerSprite, variant }, originX, originY, scale) {
+  const sheet = state.sheets.get(layerSprite.a);
+  const tinted = variant && !isIdentityTint(variant) ? getTinted(layerSprite, variant, sheet) : null;
   const [x, y, width, height] = layerSprite.r;
   const [left, right, bottom, top] = layerSprite.d;
-  const dest = {
-    x: originX + left * scale,
-    y: originY - top * scale,
-    w: (right - left) * scale,
-    h: (top - bottom) * scale
-  };
-  if (LOOSE_MESH_ATLASES.has(layerSprite.a)) {
-    const buffer = buildSpriteBuffer(atlas, layerSprite, variant, masks?.get(spriteRectKey(layerSprite)));
-    ctx.drawImage(buffer, dest.x, dest.y, dest.w, dest.h);
-    return;
-  }
-  const tinted = variant ? getTinted(layerSprite, variant, atlas, dest.w, dest.h) : null;
-  const source = tinted || atlas;
-
-  ctx.save();
-  clipSprite(layerSprite, originX, originY, scale);
-  ctx.clip();
-  // 0.5px inset on atlas source keeps bilinear sampling inside the sprite rect at any scale
   ctx.drawImage(
-    source,
-    tinted ? 0 : x + 0.5,
-    tinted ? 0 : atlas.height - y - height + 0.5,
-    tinted ? source.width : width - 1,
-    tinted ? source.height : height - 1,
-    dest.x,
-    dest.y,
-    tinted ? source.width : dest.w,
-    tinted ? source.height : dest.h
+    tinted || sheet,
+    tinted ? 0 : x,
+    tinted ? 0 : y,
+    width,
+    height,
+    originX + left * scale,
+    originY - top * scale,
+    (right - left) * scale,
+    (top - bottom) * scale
   );
-  ctx.restore();
 }
 
-function clipSprite(spriteDef, originX, originY, scale) {
-  ctx.beginPath();
-  for (let i = 0; i < spriteDef.i.length; i += 3) {
-    const a = spriteDef.i[i] * 2;
-    const b = spriteDef.i[i + 1] * 2;
-    const c = spriteDef.i[i + 2] * 2;
-    ctx.moveTo(originX + spriteDef.v[a] * scale, originY - spriteDef.v[a + 1] * scale);
-    ctx.lineTo(originX + spriteDef.v[b] * scale, originY - spriteDef.v[b + 1] * scale);
-    ctx.lineTo(originX + spriteDef.v[c] * scale, originY - spriteDef.v[c + 1] * scale);
-    ctx.closePath();
-  }
-}
-
-function getTinted(spriteDef, variant, atlas, destWidth, destHeight) {
-  if (isIdentityTint(variant)) {
-    return null;
-  }
-
-  const width = Math.max(1, Math.round(destWidth));
-  const height = Math.max(1, Math.round(destHeight));
-  const key = `${spriteDef.a}:${spriteDef.r.join(",")}|${variant.hueShift}|${variant.saturationShift}|${variant.valueShift}|${variant.contrastShift}|${variant.colorize ? 1 : 0}|${width}|${height}`;
+function getTinted(spriteDef, variant, sheet) {
+  const key = `${spriteDef.a}:${spriteDef.r}|${variant.hueShift}|${variant.saturationShift}|${variant.valueShift}|${variant.contrastShift}|${variant.colorize ? 1 : 0}`;
   if (!state.tinted.has(key)) {
-    const [x, y, sourceWidth, sourceHeight] = spriteDef.r;
-    state.tinted.set(key, tintCanvasRegion({
-      source: atlas,
-      sourceX: x + 0.5,
-      sourceY: atlas.height - y - sourceHeight + 0.5,
-      sourceWidth: sourceWidth - 1,
-      sourceHeight: sourceHeight - 1,
-      destWidth: width,
-      destHeight: height,
-      tint: variant
-    }));
+    const [sourceX, sourceY, sourceWidth, sourceHeight] = spriteDef.r;
+    state.tinted.set(key, tintCanvasRegion({ source: sheet, sourceX, sourceY, sourceWidth, sourceHeight, tint: variant }));
   }
   return state.tinted.get(key);
 }
@@ -418,18 +370,21 @@ function resizeCanvas() {
   return size;
 }
 
-async function ensureAtlas(name) {
-  if (state.atlases.has(name)) {
-    return state.atlases.get(name);
-  }
-  if (!state.loading.has(name)) {
-    state.loading.set(name, getImage(state.animal.atlases[name]).then((img) => {
-      state.atlases.set(name, img);
-      state.loading.delete(name);
-      return img;
+async function ensureSheet(id) {
+  const { sheets, loading, animal } = state;
+  if (!sheets.has(id) && !loading.has(id)) {
+    loading.set(id, getImage(`${ROOT}/${animal.sheets[id]}`).then((img) => {
+      // Skip if another animal was picked meanwhile.
+      if (state.animal === animal) {
+        sheets.set(id, img);
+      }
+    }).finally(() => {
+      if (state.animal === animal) {
+        loading.delete(id);
+      }
     }));
   }
-  return state.loading.get(name);
+  return loading.get(id);
 }
 
 function syncUrl(key) {
