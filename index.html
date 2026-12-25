@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>UCH Viewer</title>
   <link rel="stylesheet" href="./viewer/styles.css">
+  <link rel="modulepreload" href="./viewer/tint.js">
+  <link rel="preload" href="./viewer/pack/index.json" as="fetch" crossorigin>
 </head>
 <body>
   <main>
@@ -15,12 +17,13 @@
         <button id="play" type="button">Play</button>
         <label>Frame <input id="frame" type="range" min="0" max="0" step="1" value="0"></label>
         <span id="frame-label">0 / 0</span>
+        <label><input id="hide-body" type="checkbox"> Hide character</label>
       </div>
       <div class="outfits" id="outfits"></div>
     </div>
     <canvas id="viewer"></canvas>
     <div id="status">Loading export...</div>
   </main>
-  <script type="module" src="./viewer/app.js?v=5"></script>
+  <script type="module" src="./viewer/app.js?v=6"></script>
 </body>
 </html>
